@@ -2,8 +2,6 @@
 
 Prototype diorama 3D isometrik untuk ekosistem Elevasi. Project ini dibangun dengan React, Vite, dan Three.js untuk menampilkan ruang visual dua arah antara Varel Giovano dan Almeira Dewi, lengkap dengan kontrol status, orbit camera, dan interaksi ringan di dalam scene.
 
-Desain awal mengacu pada file Figma berikut:
-`https://www.figma.com/design/gojjHWnVskzcL9tHI6RUJ1/Interactive-Isometric-3D-Scene`
 
 ## Ringkasan
 
