@@ -63,3 +63,5 @@ temp/
 
 # OS Specific Files
 desktop.ini
+.vercel
+.env*
