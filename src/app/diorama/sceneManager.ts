@@ -3,10 +3,30 @@ import { setupLighting } from "./lighting";
 import { buildPlatform } from "./platform";
 import { buildLeftRoom } from "./leftRoom";
 import { buildRightRoom } from "./rightRoom";
+import { buildLivingRoom } from "./livingRoom";
+import { buildKitchenRoom } from "./kitchenRoom";
+import { buildBalconyRoom } from "./balconyRoom";
 import { HeartBurstSystem, setupRaycaster } from "./interactions";
 import { createStateStore } from "./state";
 import { createOrbitControls } from "./orbitControls";
 import { PaperAirplane } from "./paperAirplane";
+import { WeatherSystem } from "./weatherSystem";
+import { ShootingStarSystem } from "./shootingStars";
+import { GioCharacter, AlmeiraCharacter, ZzzSystem } from "./characters";
+import type {
+  AlmeiraOutfit,
+  BalconyActivity,
+  CameraPreset,
+  CounterMaterial,
+  GioOutfit,
+  KitchenActivity,
+  LivingActivity,
+  PaperNote,
+  RoomType,
+  SofaColor,
+  WeatherMode,
+} from "./types";
+import { audioService } from "./audioService";
 
 export interface DioramaHandles {
   dispose: () => void;
@@ -16,17 +36,23 @@ export function initDiorama(container: HTMLElement): DioramaHandles {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xfbe9d8);
 
-  // Orthographic isometric camera
   const aspect = container.clientWidth / container.clientHeight;
-  const frustum = 13;
+  const frustum = 14;
   const camera = new THREE.OrthographicCamera(
-    (-frustum * aspect) / 2, (frustum * aspect) / 2,
-    frustum / 2, -frustum / 2,
-    -200, 200,
+    (-frustum * aspect) / 2,
+    (frustum * aspect) / 2,
+    frustum / 2,
+    -frustum / 2,
+    -200,
+    200
   );
   const target = new THREE.Vector3(0, 1.6, -2.5);
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  const renderer = new THREE.WebGLRenderer({
+    antialias: true,
+    alpha: true,
+    preserveDrawingBuffer: true, // Needed for screenshot / polaroid capture!
+  });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(container.clientWidth, container.clientHeight);
   renderer.shadowMap.enabled = true;
@@ -38,26 +64,91 @@ export function initDiorama(container: HTMLElement): DioramaHandles {
 
   const lights = setupLighting(scene);
   const { skyMat } = buildPlatform(scene);
+
   const left = buildLeftRoom(scene);
   const right = buildRightRoom(scene);
+  const living = buildLivingRoom(scene);
+  const kitchen = buildKitchenRoom(scene);
+  const balcony = buildBalconyRoom(scene);
+
+  const weatherSystem = new WeatherSystem(scene);
+  const shootingStars = new ShootingStarSystem(scene);
+  const zzzSystem = new ZzzSystem(scene);
+
+  const gioChar = new GioCharacter();
+  left.group.add(gioChar.group);
+  const almeiraChar = new AlmeiraCharacter();
+  right.group.add(almeiraChar.group);
 
   const airplane = new PaperAirplane(scene);
-  const { store } = createStateStore(left, right, (noteId) => airplane.triggerDrop(noteId));
-  const hearts = new HeartBurstSystem(scene);
 
   const orbit = createOrbitControls(camera, renderer.domElement, target);
 
-  const unbind = setupRaycaster(renderer, camera, {
-    leftZone: left.pickZone,
-    rightZone: right.pickZone,
-    leftBurstOrigin: left.deskCenter,
-    rightBurstOrigin: right.deskCenter,
-    paperPlane: {
-      mesh: airplane.mesh,
-      isIdle: () => airplane.isIdle(),
-      dismiss: () => airplane.dismiss(),
+  const captureCanvas = (): string => {
+    renderer.render(scene, camera);
+    return renderer.domElement.toDataURL("image/png");
+  };
+
+  const { store } = createStateStore(
+    left,
+    right,
+    (note: PaperNote) => airplane.triggerDrop(note),
+    (mode: WeatherMode) => weatherSystem.setMode(mode),
+    (preset: CameraPreset) => orbit.setPreset(preset),
+    (val?: boolean) => orbit.toggleAutoRotate(val),
+    (who: "gio" | "almeira") => {
+      hearts.burst(who === "gio" ? left.deskCenter : right.deskCenter, 14);
+      audioService.playPop();
     },
-  }, hearts, () => orbit.wasDragging());
+    (room: RoomType) => {
+      if (room === "workspaces") orbit.setPreset("iso");
+      else if (room === "living") orbit.setPreset("living");
+      else if (room === "kitchen") orbit.setPreset("kitchen");
+      else if (room === "balcony") orbit.setPreset("balcony");
+      else if (room === "fullHouse") orbit.setPreset("fullHouse");
+    },
+    (act: LivingActivity) => living.setActivity(act),
+    (act: KitchenActivity) => kitchen.setActivity(act),
+    (act: BalconyActivity) => balcony.setActivity(act),
+    captureCanvas,
+    (outfit: GioOutfit) => gioChar.setOutfit(outfit),
+    (outfit: AlmeiraOutfit) => almeiraChar.setOutfit(outfit),
+    (col: SofaColor) => living.setSofaColor(col),
+    (mat: CounterMaterial) => kitchen.setCounterMaterial(mat),
+    () => living.feedCat(),
+    () => balcony.waterPlants()
+  );
+
+  const hearts = new HeartBurstSystem(scene);
+
+  const unbind = setupRaycaster(
+    renderer,
+    camera,
+    {
+      leftZone: left.pickZone,
+      rightZone: right.pickZone,
+      leftBurstOrigin: left.deskCenter,
+      rightBurstOrigin: right.deskCenter,
+      catMesh: living.catMesh,
+      paperPlane: {
+        mesh: airplane.mesh,
+        isIdle: () => airplane.isIdle(),
+        dismiss: () => airplane.dismiss(),
+        onOpen: () => {
+          if (airplane.currentNote && store.onPaperPlaneClick) {
+            store.onPaperPlaneClick(airplane.currentNote);
+          }
+          if (airplane.currentNote && window.Android?.onNoteOpened) {
+            try {
+              window.Android.onNoteOpened(airplane.currentNote.id);
+            } catch {}
+          }
+        },
+      },
+    },
+    hearts,
+    () => orbit.wasDragging()
+  );
 
   const onResize = () => {
     const w = container.clientWidth;
@@ -75,31 +166,7 @@ export function initDiorama(container: HTMLElement): DioramaHandles {
   const startMs = performance.now();
   let lastMs = startMs;
   let rafId = 0;
-
-  // Jakarta (WIB, UTC+7) hour 0-24
-  const jakartaHour = () => {
-    const now = new Date();
-    const utcMs = now.getTime() + now.getTimezoneOffset() * 60_000;
-    const jkt = new Date(utcMs + 7 * 3600_000);
-    return jkt.getHours() + jkt.getMinutes() / 60 + jkt.getSeconds() / 3600;
-  };
-
-  // Ambient + directional intensity/tint based on hour
-  const applyTimeLighting = (hour: number) => {
-    const sunAngle = Math.max(0, Math.sin(((hour - 6) / 12) * Math.PI));
-    const isDay = hour >= 6 && hour <= 18 ? 1 : 0;
-    lights.dir.intensity = 0.2 + 1.0 * sunAngle;
-    lights.ambient.intensity = 0.25 + 0.45 * sunAngle;
-    // Warm golden at sunrise/sunset, cool at midday, moonlit blue at night
-    const c = new THREE.Color();
-    if (isDay) {
-      const warmth = 1 - Math.abs(hour - 12) / 6; // 0 at 6/18, 1 at 12
-      c.setRGB(1.0, 0.85 + 0.1 * warmth, 0.6 + 0.35 * warmth);
-    } else {
-      c.setRGB(0.45, 0.5, 0.75);
-    }
-    lights.dir.color.copy(c);
-  };
+  let keySoundTimer = 0;
 
   const tick = () => {
     const nowMs = performance.now();
@@ -107,29 +174,45 @@ export function initDiorama(container: HTMLElement): DioramaHandles {
     const t = (nowMs - startMs) / 1000;
     lastMs = nowMs;
 
-    const hour = jakartaHour();
-    skyMat.uniforms.uHour.value = hour;
-    applyTimeLighting(hour);
+    weatherSystem.update(dt, skyMat, lights);
+    const isNight =
+      store.weatherMode === "night" ||
+      (store.weatherMode === "auto" &&
+        (weatherSystem.getJakartaHour() >= 19 || weatherSystem.getJakartaHour() < 5));
+    shootingStars.update(dt, isNight);
 
-    // Server LED blink
+    orbit.update(dt);
+
+    living.update(t, dt, store.livingActivity);
+    kitchen.update(t, dt, store.kitchenActivity);
+    balcony.update(t, dt, store.balconyActivity);
+
+    gioChar.update(t, dt, store.gio, zzzSystem, left.deskCenter);
+    almeiraChar.update(t, dt, store.almeira, zzzSystem, right.deskCenter);
+    zzzSystem.update(dt);
+
+    if (store.gio === "studying" && store.activeRoom === "workspaces") {
+      keySoundTimer += dt;
+      if (keySoundTimer > 0.45 + Math.random() * 0.4) {
+        keySoundTimer = 0;
+        audioService.playKeyboardClick();
+      }
+    }
+
     const blinkSpeed = store.gio === "studying" ? 6.0 : 2.0;
     const isOff = store.gio === "sleep";
     left.serverLEDs.forEach((m, i) => {
       if (isOff) {
         m.emissiveIntensity = 0.05;
       } else {
-        const v = (Math.sin(t * blinkSpeed + i * 0.7) * 0.5 + 0.5);
+        const v = Math.sin(t * blinkSpeed + i * 0.7) * 0.5 + 0.5;
         m.emissiveIntensity = 0.4 + v * 1.2;
       }
     });
 
-    // Monitor emission pulse while coding
     if (store.gio !== "sleep") {
-      const pulse = store.gio === "studying"
-        ? 0.85 + Math.sin(t * 4) * 0.15
-        : 0.7;
+      const pulse = store.gio === "studying" ? 0.85 + Math.sin(t * 4) * 0.15 : 0.7;
       left.screens.forEach(m => {
-        // MeshBasicMaterial doesn't truly emit in lighting, but adjust via color brightness
         const base = store.gio === "studying" ? 0x9dffcf : 0x66ffb2;
         const c = new THREE.Color(base);
         c.multiplyScalar(pulse);
@@ -137,7 +220,6 @@ export function initDiorama(container: HTMLElement): DioramaHandles {
       });
     }
 
-    // Coffee steam animation
     if (store.almeira === "studying" || store.almeira === "idle") {
       right.steam.forEach((s, i) => {
         const base = s.userData.base as THREE.Vector3;
@@ -166,6 +248,9 @@ export function initDiorama(container: HTMLElement): DioramaHandles {
       unbind();
       orbit.dispose();
       airplane.dispose();
+      weatherSystem.dispose();
+      shootingStars.dispose();
+      zzzSystem.dispose();
       renderer.dispose();
       if (renderer.domElement.parentElement === container) {
         container.removeChild(renderer.domElement);
